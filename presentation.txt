@@ -1,0 +1,711 @@
+
+╔══════════════════════════════════════════════════════════════════════════════════╗
+║        MASTERJI — A.R.I.A: AUTONOMOUS REPAIR INTELLIGENCE ASSISTANT            ║
+║              A Terminal-Based Unix Learning Game in C                          ║
+║                        Project Presentation                                    ║
+╚══════════════════════════════════════════════════════════════════════════════════╝
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 1 — PROJECT OVERVIEW
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PROJECT NAME  : masterji — A.R.I.A
+LANGUAGE      : C (POSIX-compliant, C99)
+BINARY        : masterji (installed to /usr/local/bin)
+BUILD SYSTEM  : GNU Make + GCC
+DEPENDENCIES  : libcurl (for AI hint system)
+LINES OF CODE : ~1,650 lines across 11 source files
+TOTAL LESSONS : 30 (across 7 chapters)
+TOTAL XP      : 445
+
+CONCEPT:
+  A fully interactive, narrative-driven terminal game where the player takes the
+  role of an emergency operator aboard the deep space vessel Helix-7. The ship's
+  crew is in cryo-sleep following a catastrophic power surge. The player must use
+  real Unix commands to repair damaged systems, guided by ARIA — the ship's
+  Autonomous Repair Intelligence Assistant.
+
+  Every command the player types is a real Unix command executed in a real shell.
+  The game runs in the player's own terminal, creates a real filesystem workspace,
+  and teaches Unix through doing — not reading.
+
+HOW TO RUN:
+  make                  — compile the project
+  sudo make install     — install to /usr/local/bin
+  masterji play         — start from chapter 1
+  masterji resume       — continue from last save
+  masterji status       — view current progress
+  masterji ch2          — debug jump to chapter 2
+  masterji ch3          — debug jump to chapter 3
+  make reset            — wipe workspace and progress (clean restart)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 2 — PROJECT ARCHITECTURE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+FILE STRUCTURE:
+  unix-assignment/
+  ├── aria.h              — Central header: all types, macros, extern declarations
+  ├── main.c              — Entry point, CLI routing, levels[] array
+  ├── engine.c            — Core game loop and lesson execution engine
+  ├── workspace.c         — Filesystem creation and workspace seeding
+  ├── ai.c                — Claude AI hint system via libcurl
+  ├── progress.c          — Save/load game state to disk
+  ├── ui.c                — Typewriter effects, splash screen, XP bar
+  ├── chapters/
+  │   ├── ch1.c           — Chapter 1: pwd, ls, cat, hidden files
+  │   ├── ch2.c           — Chapter 2: rm, mv, cd, admin puzzle
+  │   ├── ch3.c           — Chapter 3: grep, wc -l, life support puzzle
+  │   ├── ch4.c           — Chapter 4: grep flags, sort, diff, tee
+  │   ├── ch5.c           — Chapter 5: ps, df, du, stat, cut
+  │   ├── ch6.c           — Chapter 6: vi editor
+  │   └── ch7.c           — Chapter 7: advanced pipelines, final warp
+  └── Makefile
+
+BUILD COMMAND (from Makefile):
+  gcc -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+      -o masterji main.c workspace.c ai.c progress.c ui.c engine.c       \
+      chapters/ch1.c ... chapters/ch7.c -lcurl
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 3 — CORE DATA STRUCTURES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+THREE main structs power the entire game:
+
+┌─────────────────────────────────────────────────────────┐
+│  Lesson  — one interactive step inside a chapter        │
+├─────────────────────────────────────────────────────────┤
+│  setup        : shell command to run silently before    │
+│  dialogue[8]  : ARIA's lines of dialogue (up to 8)     │
+│  accepted[10] : valid answers (exact string match)      │
+│  hint         : tip text shown to player                │
+│  tip          : explanation shown after completion      │
+│  xp           : reward points (10 / 30 / 40 / 60)      │
+│  free_explore : 1 = open exploration mode               │
+│  demo         : 1 = ARIA shows command, player echoes   │
+│  custom_fn    : function pointer for complex puzzles    │
+└─────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────┐
+│  Level  — one chapter in the game                       │
+├─────────────────────────────────────────────────────────┤
+│  name     : chapter title                               │
+│  tagline  : subtitle                                    │
+│  intro    : ARIA's opening narrative                    │
+│  lessons  : pointer to Lesson array                     │
+│  count    : number of lessons                           │
+└─────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────┐
+│  Progress  — saved game state (3 integers)              │
+├─────────────────────────────────────────────────────────┤
+│  xp      : cumulative experience points                 │
+│  level   : current chapter index (0–6)                  │
+│  lesson  : current lesson within chapter                │
+└─────────────────────────────────────────────────────────┘
+
+The custom_fn field is the most powerful design decision — it is a C function
+pointer that, when set, replaces the entire lesson execution with a custom loop.
+This enables multi-step puzzles like the admin sector cleanup and the cryo-pod
+power routing challenge, which cannot fit the simple one-command model.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 4 — GAME ENGINE (engine.c)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The engine has five key functions that form a clean execution hierarchy:
+
+  run_level()
+    └── run_lesson()
+          ├── custom_fn() callback        [complex puzzles]
+          ├── run_demo_lesson()           [learn-by-echoing]
+          └── run_free_explore_loop()     [open challenge]
+
+───────────────────────────────────────────
+  execute_command(cmd)
+───────────────────────────────────────────
+  The heart of the game. Every Unix command the player types passes through here.
+
+  - If the command is "cd": calls chdir() in the parent process (must affect CWD)
+  - For all other commands: fork() + execvp() in child process
+  - For pipes/redirects (| > <): delegates to execl("/bin/sh", "sh", "-c", ...)
+  - Returns the child's exit code
+  - This is why real Unix commands work — they run in a real process
+
+───────────────────────────────────────────
+  run_demo_lesson(l)
+───────────────────────────────────────────
+  Used for teaching new commands. Flow:
+
+  1. Show ARIA's dialogue with typewriter effect (Tab skips)
+  2. Show the expected command on screen: "try it → <command>"
+  3. Read player input in a loop
+  4. If wrong: call aria_hint() to generate an AI nudge
+  5. If correct: execute it live, show the tip, advance
+
+  This mode repeats indefinitely until the player types exactly the right command.
+  There is no "skip" — learning by doing is enforced.
+
+───────────────────────────────────────────
+  run_free_explore_loop(l)
+───────────────────────────────────────────
+  Used for challenge/puzzle lessons. Flow:
+
+  1. Show ARIA's hint (or open explore banner)
+  2. Loop: accept any Unix command, execute it
+  3. Special: "check <answer>" submits the player's answer
+  4. On correct answer: award XP, show tip, advance
+  5. On wrong answer: ARIA says "not it", replays hint
+  6. Special: "man <topic>" runs man and triggers encouragement message
+
+───────────────────────────────────────────
+  run_lesson(l) — Master Dispatcher
+───────────────────────────────────────────
+  1. Run setup command silently (if set)
+  2. If custom_fn is set → show dialogue, call callback, return
+  3. If demo flag set    → run_demo_lesson()
+  4. Show dialogue
+  5. If free_explore    → run_free_explore_loop()
+  6. Otherwise          → standard 3-attempt mode (answer required in 3 tries)
+
+───────────────────────────────────────────
+  run_level(idx)
+───────────────────────────────────────────
+  1. chdir to workspace root (reset working directory)
+  2. One-time seeding: check .ch2_seeded / .ch3_seeded flags
+  3. Determine start lesson (resume support)
+  4. Show chapter banner
+  5. Loop through all lessons: run_lesson → save_progress → update_history
+  6. Mark level complete, save progress
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 5 — WORKSPACE SYSTEM (workspace.c)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The workspace is a real directory tree created at ~/masterji_workspace. Every
+file the player reads and manipulates is a real file on disk. This makes every
+Unix command produce real, meaningful output.
+
+INITIAL WORKSPACE (setup_workspace):
+  ~/masterji_workspace/
+  ├── ship_map.txt             — ASCII art of Helix-7 spaceship
+  ├── readme.txt               — Story intro + hint about hidden file
+  ├── .aria_metadata           — Hidden: ARIA system info, Creator: Z33T
+  ├── .ship_manifest           — Hidden: ship supply inventory
+  ├── aria_history.txt         — Grows as player learns new commands
+  ├── cargo_log.txt            — 20-item inventory with status
+  ├── system.log               — 20 timestamped boot events (INFO/WARN/ERROR)
+  ├── alerts.txt               — 20 repeated system alerts
+  ├── pre_warp.conf            — Warp disabled configuration
+  ├── warp_ready.conf          — Warp enabled configuration
+  ├── warp_authorization.txt   — Contains clearance code DELTA-7-OMEGA
+  ├── crew/
+  │   ├── crew_status.txt      — 30 crew members, mixed-case ONLINE/offline
+  │   ├── duty_roster.txt      — First 10 crew assignments
+  │   └── access_log.txt       — 8 login events
+  ├── sensors/
+  │   ├── sensor_data.txt      — Raw sensor readings with embedded WARNINGs
+  │   └── radiation_log.txt    — 241 lines: 240 normal + 1 anomaly at 03:47:12
+  ├── reports/                 — 4 mission report files (one corrupted)
+  ├── nav/
+  │   ├── nav_coords.txt       — Navigation coordinates
+  │   └── warp_table.txt       — Warp destinations (EARTH_COORD: XXXXX to fix)
+  └── ship_data/
+      ├── nav/, comms/, life_support/
+      └── old_sensor_cache/    — 12 binary files (50KB each = ~600KB total)
+
+CHAPTER-TRIGGERED SEEDING:
+
+  When Chapter 2 starts (.ch2_seeded flag missing):
+  - seed_ch2_workspace() runs ONCE
+  - Adds virus.txt, dummy.txt to workspace root
+  - Creates admin/ directory with 3 files (2 virus, 1 safe)
+  - Overwrites ship_map.txt to show XX1/XX2/XX3 damage markers in red
+
+  When Chapter 3 starts (.ch3_seeded flag missing):
+  - seed_ch3_workspace() runs ONCE
+  - Creates ship_data/life_support/cryo_status.log (10,014 lines)
+  - Creates ship_data/life_support/problem.txt (puzzle instructions)
+  - Overwrites ship_map.txt so XX1 shows green (RESTORED), XX3 still red
+
+  Flag mechanism: A hidden file (.ch2_seeded, .ch3_seeded) is created in the
+  workspace after each seed call. If the player resumes mid-chapter, the flag
+  exists and seeding is skipped — preventing data loss.
+
+PROCEDURALLY GENERATED FILES:
+  radiation_log.txt : 241 lines generated in a loop; 1 anomaly line hardcoded
+  cryo_status.log   : 10,014 lines — 10,000 OK pods + 14 error pods (mixed case)
+  old_sensor_cache/ : 12 binary files filled with 0x55 pattern (simulates data)
+
+DYNAMIC FILE: aria_history.txt
+  Updated after each lesson via update_history(). A lookup table maps
+  (chapter, lesson) → command text. The file grows progressively as the
+  player learns, creating a living command reference.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 6 — AI HINT SYSTEM (ai.c)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+One of the most innovative features of the project: real-time AI-generated hints
+powered by Anthropic's Claude model.
+
+HOW IT WORKS:
+  When the player types a wrong command in demo mode, aria_hint() is called.
+  It sends an HTTP POST request to a local Claude API proxy, receiving a one-line
+  hint in character as ARIA — without ever revealing the exact answer.
+
+API DETAILS:
+  Endpoint  : http://localhost:6655/anthropic/v1/messages
+  Model     : claude-haiku-4-5-20251001 (fast, cheap, in-character)
+  Max tokens: 60 (enforces brevity)
+  Timeout   : 8 seconds (game does not freeze)
+
+REQUEST FORMAT:
+  {
+    "model": "claude-haiku-4-5-20251001",
+    "max_tokens": 60,
+    "system": "You are ARIA, ship AI in a Unix learning game.
+               Give ONE short hint in character. Never reveal the exact answer.
+               Do not address the player as Captain or any title. No emojis.",
+    "messages": [{
+      "role": "user",
+      "content": "Goal: <lesson_goal>. Player typed: <bad_cmd>"
+    }]
+  }
+
+EXAMPLE INTERACTION:
+  Player types:   ls -la
+  Goal:           pwd
+  ARIA responds:  "That shows files — but I need to know your location first."
+
+IMPLEMENTATION DETAILS:
+  - libcurl handles HTTP with a custom write callback for response buffering
+  - extract_text() parses the JSON response — finding the "text": key
+  - Handles escape sequences in the response (\n, \t etc.)
+  - If ANTHROPIC_API_KEY env var is not set: silently skips (no error)
+  - If curl fails or times out: prints "[hint unavailable]" and continues
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 7 — CHAPTER-BY-CHAPTER BREAKDOWN
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  CHAPTER 1 — Emergency Boot  (4 lessons, 60 XP)                             │
+│  Theme: Navigation and filesystem basics                                     │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Narrative: Emergency power restored. ARIA boots online. Crew in cryo-sleep. │
+│  This terminal is your only tool.                                            │
+│                                                                              │
+│  Lesson 1 — pwd (10 XP, demo)                                               │
+│    ARIA explains: "Your terminal has no map. This command shows where        │
+│    you are." Player types pwd. CWD is printed.                              │
+│                                                                              │
+│  Lesson 2 — ls (10 XP, demo)                                                │
+│    "Survey your surroundings." Player types ls. Files are listed.           │
+│    Tip introduces ls -a (hidden files) and ls -l (long format) as notes.    │
+│                                                                              │
+│  Lesson 3 — cat aria_history.txt (10 XP, demo)                              │
+│    ARIA introduces the command history file — a living record that grows    │
+│    as the player learns. Player reads it with cat.                          │
+│                                                                              │
+│  Lesson 4 — Hidden file challenge (30 XP, free explore)                     │
+│    ARIA hints about a hidden system metadata file. Player must use ls -a    │
+│    to find .aria_metadata, then cat it to discover Creator: Z33T.           │
+│    Answer: check Z33T                                                       │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  CHAPTER 2 — The Manifest  (8 lessons, 90 XP)                               │
+│  Theme: File inspection and manipulation (ls, cat, rm, mv, cd)              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Narrative: A virus was uploaded during the power surge. The admin           │
+│  subsystem (XX1) is compromised. The player must identify, inspect, and     │
+│  destroy the infected files.                                                 │
+│                                                                              │
+│  Lesson 1 — ls (10 XP, demo): Spot virus.txt in the directory               │
+│  Lesson 2 — cat virus.txt (10 XP, demo): Read the infected file             │
+│  Lesson 3 — rm virus.txt (10 XP, demo): Permanently delete it               │
+│  Lesson 4 — mv dummy.txt useful.txt (10 XP, demo): Learn renaming           │
+│  Lesson 5 — cat ship_map.txt (10 XP, demo): Inspect the damage map          │
+│  Lesson 6 — cd admin (10 XP, demo): Enter the flagged sector                │
+│                                                                              │
+│  Lesson 7 — Admin Puzzle (30 XP, custom_fn)                                 │
+│    Three files: virus1.txt (infected), virus2.txt (SAFE), major.txt         │
+│    (infected). Player must read all three, delete the two infected ones,    │
+│    then rename the safe file: mv virus2.txt major.txt                       │
+│                                                                              │
+│    FAILSAFE MECHANIC: If the player runs rm virus2.txt (the only safe       │
+│    file), ARIA immediately warns and restores the file from a backup.        │
+│    The game cannot be broken. The player can always continue.               │
+│                                                                              │
+│  Lesson 8 — cd .. (10 XP, demo): Return to workspace root                   │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  CHAPTER 3 — Life Support  (3 lessons, 60 XP)                               │
+│  Theme: grep, wc -l, case-insensitive search, log analysis                  │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Narrative: Admin is clean (XX1 green). But XX3 — Life Support — is         │
+│  critical. The cryo-pod power grid is failing. 10,000+ lines of log data    │
+│  need to be filtered to find how many pods are down.                        │
+│                                                                              │
+│  Lesson 1 — cat ship_map.txt (10 XP, demo)                                  │
+│    Player sees updated map: XX1 now shows "OK1" in green. XX3 still red.    │
+│                                                                              │
+│  Lesson 2 — wc -l crew/crew_status.txt (10 XP, demo)                        │
+│    Learn to measure a file before reading it. Essential for the next step.  │
+│                                                                              │
+│  Lesson 3 — Life Support Puzzle (40 XP, custom_fn)                          │
+│    ARIA says: "I stored the problem report in a file inside that sector.    │
+│    Find it. Read it. Solve it." — The prompt stays open.                    │
+│                                                                              │
+│    Player must:                                                              │
+│    1. Navigate: cd ship_data/life_support                                   │
+│    2. Read: cat problem.txt (explains the situation)                        │
+│    3. Measure: wc -l cryo_status.log (10,014 lines — do NOT cat it)        │
+│    4. Search: grep ERROR cryo_status.log (misses lowercase variants)        │
+│    5. Search all: grep -i error cryo_status.log (catches ERROR/error/Error) │
+│    6. Count: grep -i -c error cryo_status.log (outputs: 14)                 │
+│    7. Solve: route_power 14                                                 │
+│                                                                              │
+│    On correct answer: ARIA confirms, auto-runs cat ship_map.txt showing     │
+│    XX3 now green. Visual proof of mission success.                          │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  CHAPTER 4 — Sensor Array  (6 lessons, 60 XP)                               │
+│  Theme: Advanced grep flags, sort, uniq, diff, tee                          │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Lesson 1 — grep -c WARN sensors/sensor_data.txt (10 XP, demo)              │
+│  Lesson 2 — grep -n ERROR system.log (10 XP, demo)                          │
+│  Lesson 3 — sort alerts.txt | uniq (10 XP, demo)                            │
+│  Lesson 4 — diff pre_warp.conf warp_ready.conf (10 XP, demo)                │
+│  Lesson 5 — grep WARN sensors/sensor_data.txt | tee /tmp/warnings.txt       │
+│  Lesson 6 — Radiation anomaly challenge (50 XP, free explore)               │
+│    radiation_log.txt has 241 lines — one line reads ANOMALY at 03:47:12     │
+│    Player uses grep to find it. Answer: check 03:47:12                      │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  CHAPTER 5 — Processes & Diagnostics  (6 lessons, 60 XP)                    │
+│  Theme: ps, df, du, stat, cut                                               │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Lesson 1 — ps -ef | head -8 (10 XP, demo)                                  │
+│  Lesson 2 — df -h (10 XP, demo)                                             │
+│  Lesson 3 — du -sh ship_data/* (10 XP, demo)                                │
+│  Lesson 4 — stat cargo_log.txt (10 XP, demo)                                │
+│  Lesson 5 — cut -d' ' -f1 crew/crew_status.txt (10 XP, demo)               │
+│  Lesson 6 — Disk hog challenge (50 XP, free explore)                        │
+│    ship_data/old_sensor_cache/ has 12 binary files (~600KB total).          │
+│    Player runs du -sh ship_data/* to identify it.                           │
+│    Answer: check old_sensor_cache                                           │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  CHAPTER 6 — Navigation Computer  (7 lessons, 75 XP)                        │
+│  Theme: vi editor — modal editing, navigation, search                       │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Narrative: Warp coordinates corrupted. Must edit nav/warp_table.txt by     │
+│  hand using vi — the only editor available.                                 │
+│                                                                              │
+│  Lesson 1 — vi nav/nav_coords.txt intro (10 XP, demo)                       │
+│  Lesson 2 — Quiz: insert mode key? Answer: i (10 XP)                        │
+│  Lesson 3 — Quiz: escape to normal mode? Answer: ESC (10 XP)               │
+│  Lesson 4 — Quiz: save and quit? Answer: :wq or :x (15 XP)                  │
+│  Lesson 5 — Quiz: delete a line? Answer: dd (15 XP)                         │
+│  Lesson 6 — Quiz: search forward? Answer: /DEST (10 XP)                     │
+│  Lesson 7 — Warp table edit challenge (60 XP, free explore)                 │
+│    EARTH_COORD is listed as XXXXX. Player opens warp_table.txt in vi,       │
+│    finds the line, edits it to 47.23N, saves, and reports the value.        │
+│    Answer: check 47.23N                                                     │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  CHAPTER 7 — Engage Warp  (6 lessons, 60 XP)                                │
+│  Theme: Advanced pipelines — paste, comm, chmod, sort|uniq|wc               │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  Narrative: All systems restored. Final diagnostic sweep before warp jump.  │
+│                                                                              │
+│  Lesson 1 — grep -i offline crew/crew_status.txt | wc -l (10 XP, demo)     │
+│  Lesson 2 — paste crew/duty_roster.txt crew/duty_roster.txt | head -5       │
+│  Lesson 3 — comm <(sort pre_warp.conf) <(sort warp_ready.conf)             │
+│  Lesson 4 — chmod +x notes.txt && ls -l notes.txt (10 XP, demo)            │
+│  Lesson 5 — sort alerts.txt | uniq | wc -l (10 XP, demo)                   │
+│  Lesson 6 — Final warp authorization challenge (60 XP, free explore)        │
+│    warp_authorization.txt contains "CLEARANCE: DELTA-7-OMEGA"               │
+│    Player reads file, extracts code. Answer: check DELTA-7-OMEGA            │
+│    This is the last puzzle. Completion triggers the ending sequence.         │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 8 — SPECIAL TECHNICAL MECHANICS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. TYPEWRITER ANIMATION (ui.c)
+   Characters are printed one at a time with a 60ms delay using usleep().
+   The terminal is switched to raw mode (termios) to detect Tab without
+   pressing Enter. If Tab is pressed: the rest of the line prints instantly.
+   This creates a "skip animation" UX without any threading.
+
+2. PROCESS FORKING FOR COMMANDS (engine.c)
+   Every player command is executed via fork() + execvp() — spawning a real
+   child process. cd is special: it calls chdir() in the parent process
+   (forking it would only change the child's CWD, which gets thrown away).
+   Pipes and redirects are routed to /bin/sh -c to handle shell syntax.
+
+3. FAILSAFE FILE RESTORE (ch2.c — admin puzzle)
+   The admin puzzle teaches rm and mv. The puzzle requires the player to
+   delete two infected files and keep one safe file. But if the player
+   deletes the safe file (virus2.txt), the puzzle becomes unwinnable.
+   Solution: three-layer protection:
+     a) On lesson entry: check if virus2.txt exists; if not, restore it
+     b) Intercept "rm virus2.txt" specifically: execute it, then restore
+     c) After every command: if virus2.txt missing, restore it
+   This guarantees the player can never permanently break the puzzle.
+
+4. ONE-TIME SEEDING FLAGS (.ch2_seeded, .ch3_seeded)
+   When a new chapter starts, the game needs to create new files and modify
+   the ship_map.txt. But if the player quits and resumes, those files are
+   already there — re-seeding would overwrite player progress.
+   Solution: After seeding, a hidden file (.ch2_seeded) is created in the
+   workspace. On subsequent entry to that chapter, the flag exists and
+   seeding is skipped. Debug commands (ch2, ch3) delete the flag to force
+   a fresh reseed for testing.
+
+5. SHIP MAP EVOLUTION
+   The ship_map.txt file is rewritten three times across the game:
+     - Initial      : Plain ship diagram
+     - After ch1    : XX1/XX2/XX3 all red — damage visible
+     - After ch3    : XX1 turns green (OK1) — player repaired it
+     - After ch5    : XX3 turns green — cryo-pods restored
+   This gives the player visible, permanent evidence of their repairs.
+
+6. PROGRESS PERSISTENCE (progress.c)
+   Three integers (xp, level, lesson) are saved to ~/.masterji_progress.
+   Format: plain text ("xp 250\nlevel 1\nlesson 3\n").
+   Saved after every lesson. If the player quits mid-chapter (Ctrl+C),
+   the SIGINT handler calls save_progress() before exit.
+   On resume: the engine starts from prog.lesson within prog.level.
+
+7. ANIMATED XP BAR (ui.c)
+   After each chapter, a 20-character progress bar fills from left to right,
+   animating from the XP total before the chapter to the new total.
+   Each block has a 120ms delay, creating a satisfying reward animation.
+
+8. CUSTOM COMMAND: route_power (ch3.c)
+   Not a real Unix command — invented for the narrative. Parsed in the
+   life support puzzle loop. Demonstrates that a game loop can intercept
+   arbitrary input before passing it to execute_command(). If the player
+   types route_power 14, the puzzle completes. Any other number gives an
+   error with a hint. Any other command runs normally as a Unix command.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 9 — UNIX CONCEPTS TAUGHT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Chapter 1 : pwd, ls, ls -a, ls -l, cat
+Chapter 2 : rm, mv, cd, cd .., hidden files with ls -a
+Chapter 3 : wc -l, grep, grep -i (case-insensitive), grep -c (count)
+Chapter 4 : grep -n (line numbers), sort, uniq, diff, tee, pipes (|)
+Chapter 5 : ps -ef, df -h, du -sh, stat, cut, process inspection
+Chapter 6 : vi modal editor — i, ESC, :wq, :x, dd, / (search)
+Chapter 7 : paste, comm, chmod +x, sort|uniq|wc -l, process substitution <()
+
+TOTAL COMMANDS TAUGHT: 30+ distinct Unix commands and flags
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 10 — PROMPTS USED TO BUILD THIS PROJECT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The project was built iteratively using Claude as a coding assistant. Below are
+the key prompts used across the development sessions, grouped by feature:
+
+──────────────────────────────────────────────
+  INITIAL CONCEPT & CHAPTER 1
+──────────────────────────────────────────────
+
+"I need a total revamp of this. Chapter 1: the user gets to learn pwd, ls, and
+instead of ls -a and ls -l being on the execute/try they appear as short notes
+below the ls cmd. Then the user gets to know there is a history file (create this)
+which will get updated as new cmd gets introduced. The user is prompted to cat the
+history file. After that aria asks for the creator and tells the user to cat
+readme.txt for hints. Inside readme.txt there is a mention that aria_metadata file
+contains info about aria and it is a hidden file. Update both readme.txt and also
+create .aria_metadata containing some data along with creator name Z33T — this
+must be the answer to proceed to chapter 2."
+
+──────────────────────────────────────────────
+  TAB-SKIP UX
+──────────────────────────────────────────────
+
+"When I click tab I just go to the end of the line. But I want to go to the end
+of the current page just before the clear. As currently it lists: I click tab,
+enter, tab, enter, then enter to continue. So fix this."
+
+──────────────────────────────────────────────
+  SHIP ASCII MAP
+──────────────────────────────────────────────
+
+"Make the ship ASCII art of the same color that is greyish and only the XX
+that are at 6 places be red to showcase those areas are damaged and need to
+be fixed. Then remove these parts [directory/file table]."
+
+──────────────────────────────────────────────
+  MODULARIZATION
+──────────────────────────────────────────────
+
+"It's time to introduce modularity. Split the program into meaningful chunks
+so it doesn't become a very big clunky code of 1000 lines."
+
+"Make it such that I can type masterji play and it starts the game."
+
+──────────────────────────────────────────────
+  AI HINT INTEGRATION
+──────────────────────────────────────────────
+
+"I need to incorporate the Claude AI — this is the API key. Focusing only on
+chapter 1, if the user types a wrong command ARIA can give short smart
+AI-generated replies to guide them in the correct direction. Just a small
+addition — can you do this?"
+
+"[After discovering the proxy] The correct URL is /anthropic/v1/messages with
+Authorization: Bearer header."
+
+──────────────────────────────────────────────
+  CHAPTER 2 — ADMIN PUZZLE DESIGN
+──────────────────────────────────────────────
+
+"I am redesigning Chapter 2. I need you to write the updated setup, lesson
+structs, and execution logic based on the narrative and puzzle flow below:
+[Full chapter 2 spec including virus files, admin puzzle, failsafe logic,
+custom_fn requirement, mv virus2.txt major.txt as the winning move]"
+
+"For the failsafe, modify the lesson validation loop so that if the current
+lesson is the Admin puzzle, it checks access('virus2.txt', F_OK). If the file
+is missing before the puzzle is complete, ARIA types her warning and
+seed_file() is called to recreate it."
+
+"After rm virus.txt, in the demo part, ARIA says 'let's inspect the current
+condition of the ship' which will prompt user to cat ship_map.txt. Then ARIA
+tells that all the XX are problem areas and let's start with admin, then
+prompts to cd admin."
+
+──────────────────────────────────────────────
+  CHAPTER 2 — FLOW FIXES
+──────────────────────────────────────────────
+
+"It straight up tells to remove the virus. It should do cat first."
+
+"When i do the cd .. step I get back but the seeded workspace is removed."
+
+"After cd .. aria > window should not close so the user can do cat ship_map.txt."
+
+"Don't drop the mv dummy.txt and useful.txt thing as it will be needed by the
+user in the admin puzzle."
+
+──────────────────────────────────────────────
+  CHAPTER 3 — LIFE SUPPORT DESIGN
+──────────────────────────────────────────────
+
+"Commands Taught: cd .., wc -l, grep, grep -i. Narrative: With Admin access
+restored, ARIA detects a massive power drain from XX3 (Life Support). The
+automated triage system is panicking — cryo-pods are losing power. ARIA needs
+to know exactly how many pods are failing.
+
+Puzzle Flow:
+- The Overwhelm: cryo_status.log has 10,000+ lines. ARIA warns not to use cat.
+- The Filter: grep ERROR cryo_status.log shows failing pods.
+- The Twist: The parasite corrupted the logs — errors are written as ERROR,
+  Error, and error inconsistently.
+- The Solution: grep -i -c error cryo_status.log outputs 14.
+- The Payoff: route_power 14. ARIA announces power stabilized.
+  User runs cat ship_map.txt and XX3 turns green."
+
+"Basically after cd.., ARIA tells to check again on the ship map (now XX1 is
+green). After which tells to do some new cmd demo, and then you are open to
+do free explore where you have to cd life_support and solve the puzzle. This
+time the puzzle is added in a problem.txt file inside life_support instead of
+ARIA saying it to you. ARIA just hints that the problem statement is stored in
+a txt file inside life_support only."
+
+──────────────────────────────────────────────
+  DEBUG TOOLS
+──────────────────────────────────────────────
+
+"Make a command to jump straight to chapter 2 so it would be easier to test.
+Later we remove."
+
+"Any way to start from ch3 straight to test?"
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 11 — KEY DESIGN DECISIONS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. REAL COMMANDS IN A REAL SHELL
+   The player never uses a simulated command interpreter. Every command forks
+   a real process, produces real output, and modifies real files. This ensures
+   skills learned in the game transfer directly to real Unix use.
+
+2. NARRATIVE-FIRST PEDAGOGY
+   Instead of "lesson 1: learn pwd", the player is told "your terminal has no
+   map — find out where you are." The Unix command is the solution, not the
+   subject. This mirrors how professionals learn tools — by needing them.
+
+3. LESSON POLYMORPHISM VIA FUNCTION POINTERS
+   The custom_fn field in Lesson allows any puzzle to be written as a C
+   function. This separates complex multi-step puzzles from simple ones without
+   requiring special-cased code in the engine. New puzzle types can be added by
+   writing a function — no changes to the engine required.
+
+4. PROGRESSIVE WORLD MODIFICATION
+   The workspace is not static. ship_map.txt changes based on progress.
+   Files appear and disappear as the story demands. The player's actions have
+   visible, persistent consequences on the filesystem — making Unix feel like
+   a real environment to inhabit, not a subject to study.
+
+5. GRACEFUL FAILURE HANDLING
+   Puzzles are designed so the player cannot get permanently stuck. The
+   failsafe restore system (ch2 admin puzzle) and the hint system (AI + static)
+   ensure that frustration is minimized while still requiring real learning.
+
+6. MINIMAL SAVE STATE
+   Only 3 integers are saved to disk (xp, level, lesson). This is enough to
+   fully reconstruct game state because the workspace is deterministic — the
+   same seed functions produce the same files every time. No serialization
+   of complex state is needed.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  SECTION 12 — SUMMARY TABLE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Category                   Detail
+  ─────────────────────────────────────────────────────────────
+  Language                   C (POSIX, C99)
+  Source files               11 (.c) + 1 header (.h)
+  Lines of code              ~1,650
+  Chapters implemented       3 (of 7 defined)
+  Total lessons (full game)  30
+  Total XP (full game)       445
+  Commands taught            30+ Unix commands and flags
+  AI integration             Claude Haiku via local proxy (libcurl)
+  Persistence                ~/.masterji_progress (3 integers)
+  Workspace size             ~600KB (generated binary cache files)
+  Build system               GNU Make + GCC
+  Key C concepts used        structs, function pointers, fork/exec,
+                             termios, signal handling, POSIX file I/O,
+                             ANSI escape codes, libcurl
+  ─────────────────────────────────────────────────────────────
+

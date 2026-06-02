@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.claude/
+
+masterji
+a.out
+d
+test
+*.o
+
+SP-Submission.zip

@@ -1,0 +1,19 @@
+MASTERJI SUBMISSION INDEX
+
+This file gives a quick description of the main contents of the submitted zip.
+
+DOCUMENTATION AND PRESENTATION FILES
+
+presentation.pptx            PowerPoint presentation artifact.
+LOCAL_SETUP.md               Detailed setup guide, including full Ollama local AI replacement steps.
+PROMPT_HISTORY.md            Reconstructed prompt history showing the iterative development conversation.
+NEW_DEV_QUICKSTART.md        Quick handoff guide for a new developer using Claude or Copilot.
+PROJECT_DOCUMENTATION_SUMMARY.md
+                             Submission-facing summary covering project overview, capabilities,
+                             functionalities, prompts used, and AI implementation.
+index.txt                    This file.
+
+
+SHORT DESCRIPTION OF THE PROJECT
+
+Masterji is a C-based Unix learning game with a sci-fi narrative. The player repairs a spaceship by using real terminal commands. The project teaches Unix basics through puzzles, tracks progress locally, and optionally uses AI for hints and quiz generation.
